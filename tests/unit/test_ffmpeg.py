@@ -223,7 +223,7 @@ def test_build_ffmpeg_cmd_tonemaps_dolby_vision_to_sdr_bt709():
     assert cmd[cmd.index("-colorspace") + 1] == "bt709"
 
 
-@pytest.mark.parametrize("video_bitrate_bps", [None, 24_000_000])
+@pytest.mark.parametrize("video_bitrate_bps", [None, 24_000_000, 48_000_000])
 def test_build_ffmpeg_cmd_caps_10bit_sdr_hevc_while_converting_to_8bit(video_bitrate_bps):
     info = MediaInfo(
         path=Path("movie.mkv"),
@@ -321,6 +321,7 @@ def test_can_use_vaapi_returns_false_when_video_needs_dimension_filter():
     [
         (8, "yuv420p", (True, "OK")),
         (10, "yuv420p", (True, "OK")),
+        (10, "yuvj420p", (True, "OK")),
         (10, "yuv420p10le", (False, "Expected 8-bit 4:2:0 video after SDR conversion")),
     ],
 )

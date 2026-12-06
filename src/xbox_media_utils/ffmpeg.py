@@ -589,7 +589,7 @@ def validate_output(input_info: MediaInfo, output_path: Path) -> tuple[bool, str
         if (
             input_info.needs_video_recode
             and is_high_bit_depth_sdr(input_info)
-            and video.get("pix_fmt") != "yuv420p"
+            and video.get("pix_fmt") not in {"yuv420p", "yuvj420p"}
         ):
             return False, "Expected 8-bit 4:2:0 video after SDR conversion"
 
