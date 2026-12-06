@@ -357,6 +357,7 @@ def test_main_skips_scan_when_import_not_eligible(
 
     assert exc_info.value.code == expected_exit
 
+
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_metadata_only_does_not_scan_or_import(tmp_path: Path, monkeypatch, dry_run):
     target = tmp_path / "remake.mp4"
@@ -383,8 +384,5 @@ def test_metadata_only_does_not_scan_or_import(tmp_path: Path, monkeypatch, dry_
         import_cli.main()
 
     assert exc_info.value.code == 0
-    assert calls == (
-        []
-        if dry_run
-        else [(target, {"title": "Remake", "summary": None, "poster": None, "wait_for_index": False})]
-    )
+    expected = {"title": "Remake", "summary": None, "poster": None, "wait_for_index": False}
+    assert calls == ([] if dry_run else [(target, expected)])

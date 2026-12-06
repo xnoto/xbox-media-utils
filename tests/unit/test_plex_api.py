@@ -361,6 +361,7 @@ class TestApiGet:
 
         assert "unreachable" in str(exc_info.value)
 
+
 def test_update_movie_metadata_matches_exact_path_and_writes_only_requested_fields(
     tmp_path: Path, monkeypatch
 ):
@@ -403,7 +404,11 @@ def test_update_movie_metadata_matches_exact_path_and_writes_only_requested_fiel
         "X-Plex-Container-Start=0&X-Plex-Container-Size=100"
     ]
     assert writes == [
-        ("/library/sections/7/all?type=1&id=42&title.value=Zelda+%26+Link&title.locked=1", "PUT", {}),
+        (
+            "/library/sections/7/all?type=1&id=42&title.value=Zelda+%26+Link&title.locked=1",
+            "PUT",
+            {},
+        ),
         ("/library/metadata/42/posters", "POST", {"data": b"image", "content_type": "image/png"}),
     ]
 

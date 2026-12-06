@@ -54,12 +54,13 @@ class PlexScanner:
             PlexAuthError: If no token can be resolved.
         """
         self.base_url = base_url.rstrip("/")
-        self.token = token or self._resolve_token()
-        if not self.token:
+        resolved_token = token or self._resolve_token()
+        if not resolved_token:
             raise PlexAuthError(
                 "No Plex token found. Set XBOX_PLEX_TOKEN or PLEX_TOKEN env var, "
                 "or ensure Preferences.xml is readable."
             )
+        self.token = resolved_token
         self._sections: Optional[list[dict]] = None
 
     @staticmethod
