@@ -67,6 +67,8 @@ xbox-recode process /path/to/library --no-plex-scan
   Matroska BPS, not the entire file bitrate). The Xbox workaround preserves 10-bit HDR10 and
   uses Main Tier Level 5.1 with a 40 Mb/s video VBV cap. Unknown rates alone do not trigger a recode;
   this is an assumed compatibility target, not a guaranteed Direct Play limit.
+- Convert 10-bit SDR to 8-bit SDR with a 40 Mb/s video VBV cap, even if the input video bitrate is
+  unknown or already below 40 Mb/s. This applies to new imports and recodes, not existing 8-bit files.
 - Converts H.264 above 1080p to HEVC while preserving its resolution and frame rate when they are
   already within 4K60; only video above 4K or 60 fps is reduced to the 4K60 media-app limit
 - Uses VAAPI where supported, with software fallback for MPEG-4 and filtered/10-bit conversions

@@ -223,22 +223,29 @@ def test_build_ffmpeg_cmd_tonemaps_dolby_vision_to_sdr_bt709():
     assert cmd[cmd.index("-colorspace") + 1] == "bt709"
 
 
-def test_build_ffmpeg_cmd_recodes_10bit_sdr_hevc_to_8bit_main():
+@pytest.mark.parametrize("video_bitrate_bps", [None, 24_000_000, 48_000_000])
+def test_build_ffmpeg_cmd_caps_10bit_sdr_hevc_while_converting_to_8bit(video_bitrate_bps):
     info = MediaInfo(
         path=Path("movie.mkv"),
         video_codec="hevc",
         video_bit_depth=10,
         video_hdr=False,
         needs_video_recode=True,
+        video_bitrate_bps=video_bitrate_bps,
+        video_stat_tags=("BPS-eng",),
     )
 
-    cmd = build_ffmpeg_cmd(info, Path("movie.xbox.mkv"), use_vaapi=False)
+    cmd = build_ffmpeg_cmd(info, Path("movie.xbox.mkv"), use_vaapi=True)
 
-    assert "libx265" in cmd
+    assert "-hwaccel" not in cmd
+    assert cmd[cmd.index("-c:v") + 1] == "libx265"
     assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p"
-    # Must not opt into Main 10 for SDR.
-    if "-x265-params" in cmd:
-        assert "profile=main10" not in cmd[cmd.index("-x265-params") + 1]
+    assert cmd[cmd.index("-x265-params") + 1].split(":") == [
+        "vbv-maxrate=40000",
+        "vbv-bufsize=40000",
+    ]
+    assert "BPS-eng=" in cmd
+    assert "smpte2084" not in cmd
 
 
 def test_build_ffmpeg_cmd_keeps_10bit_for_hdr_hevc_recode():
@@ -309,8 +316,17 @@ def test_can_use_vaapi_returns_false_when_video_needs_dimension_filter():
     assert can_use_vaapi(info) is False
 
 
-def test_validate_output_preserves_2160p_h264_geometry_when_converting_to_hevc(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("input_bit_depth", "output_pix_fmt", "expected"),
+    [
+        (8, "yuv420p", (True, "OK")),
+        (10, "yuv420p", (True, "OK")),
+        (10, "yuvj420p", (True, "OK")),
+        (10, "yuv420p10le", (False, "Expected 8-bit 4:2:0 video after SDR conversion")),
+    ],
+)
+def test_validate_output_checks_sdr_recode_bit_depth(
+    tmp_path, monkeypatch, input_bit_depth, output_pix_fmt, expected
 ):
     source = tmp_path / "movie.mkv"
     output = tmp_path / "movie.xbox.mkv"
@@ -319,6 +335,7 @@ def test_validate_output_preserves_2160p_h264_geometry_when_converting_to_hevc(
     info = MediaInfo(
         path=source,
         video_codec="h264",
+        video_bit_depth=input_bit_depth,
         video_width=3840,
         video_height=2160,
         video_frame_rate=23.976,
@@ -332,7 +349,7 @@ def test_validate_output_preserves_2160p_h264_geometry_when_converting_to_hevc(
                 "width": 3840,
                 "height": 2160,
                 "avg_frame_rate": "24000/1001",
-                "pix_fmt": "yuv420p",
+                "pix_fmt": output_pix_fmt,
             }
         ]
     }
@@ -349,7 +366,7 @@ def test_validate_output_preserves_2160p_h264_geometry_when_converting_to_hevc(
 
     monkeypatch.setattr("xbox_media_utils.ffmpeg.run_cmd", fake_run)
 
-    assert validate_output(info, output) == (True, "OK")
+    assert validate_output(info, output) == expected
 
 
 def test_validate_output_rejects_unrequested_resolution_loss(tmp_path, monkeypatch):

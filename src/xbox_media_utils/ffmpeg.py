@@ -15,12 +15,13 @@ from typing import Optional
 from .constants import UHD_MAX_HEIGHT, UHD_MAX_WIDTH, XBOX_MAX_VIDEO_FPS
 from .core.plex_activity import PlexStatusError, count_active_plex_playbacks
 from .media import (
-    XBOX_HDR10_MAX_VIDEO_KBPS,
+    XBOX_MAX_VIDEO_KBPS,
     exceeds_uhd_resolution,
     exceeds_xbox_frame_rate,
     ffmpeg_path,
     ffprobe_path,
     fits_oriented_resolution,
+    is_high_bit_depth_sdr,
     parse_frame_rate,
     run_cmd,
     uses_xbox_hdr10_cap,
@@ -221,7 +222,8 @@ def build_ffmpeg_cmd(
     cmd = [ffmpeg_path()]
     is_dolby_vision = info.video_hdr_type == "dolby vision"
     cap_hdr10 = info.needs_video_recode and uses_xbox_hdr10_cap(info)
-    use_vaapi = use_vaapi and not cap_hdr10
+    cap_sdr = info.needs_video_recode and is_high_bit_depth_sdr(info)
+    use_vaapi = use_vaapi and not (cap_hdr10 or cap_sdr)
 
     if info.needs_video_recode and use_vaapi and not is_dolby_vision:
         # Use GPU for both decode and encode to reduce CPU load
@@ -317,8 +319,13 @@ def build_ffmpeg_cmd(
                         "hdr10=1",
                         "level-idc=5.1",
                         "high-tier=0",
-                        f"vbv-maxrate={XBOX_HDR10_MAX_VIDEO_KBPS}",
-                        f"vbv-bufsize={XBOX_HDR10_MAX_VIDEO_KBPS}",
+                    ]
+                )
+            if cap_hdr10 or cap_sdr:
+                x265_params.extend(
+                    [
+                        f"vbv-maxrate={XBOX_MAX_VIDEO_KBPS}",
+                        f"vbv-bufsize={XBOX_MAX_VIDEO_KBPS}",
                     ]
                 )
                 for tag in info.video_stat_tags:
@@ -578,6 +585,13 @@ def validate_output(input_info: MediaInfo, output_path: Path) -> tuple[bool, str
                 output_static.get(key) != value for key, value in source_static.items()
             ):
                 return False, "Output changed or lost HDR10 color or static metadata"
+
+        if (
+            input_info.needs_video_recode
+            and is_high_bit_depth_sdr(input_info)
+            and video.get("pix_fmt") not in {"yuv420p", "yuvj420p"}
+        ):
+            return False, "Expected 8-bit 4:2:0 video after SDR conversion"
 
         output_width = video.get("width")
         output_height = video.get("height")
