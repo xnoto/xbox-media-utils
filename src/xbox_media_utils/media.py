@@ -23,6 +23,7 @@ from .constants import (
 from .models import AudioTrack, MediaInfo, SubtitleTrack
 
 XBOX_MAX_VIDEO_KBPS = 40_000
+XBOX_SDR_VBV_TAG = "XBOX_SDR_VBV_KBPS"
 _MATROSKA_VIDEO_STATS = re.compile(
     r"(?:BPS|DURATION|NUMBER_OF_FRAMES|NUMBER_OF_BYTES|_STATISTICS_[A-Z_]+)(?:-[A-Z]{3})?",
     re.IGNORECASE,
@@ -157,6 +158,13 @@ def is_high_bit_depth_sdr(info: MediaInfo) -> bool:
     return (info.video_bit_depth or 0) >= 10 and not info.video_hdr
 
 
+def has_xbox_sdr_vbv_tag(stream: dict) -> bool:
+    return any(
+        key.upper() == XBOX_SDR_VBV_TAG and value == str(XBOX_MAX_VIDEO_KBPS)
+        for key, value in stream.get("tags", {}).items()
+    )
+
+
 def uses_xbox_hdr10_cap(info: MediaInfo) -> bool:
     """Match above-1080p HDR10 HEVC Main 10 with video above the cap."""
     return (
@@ -224,6 +232,7 @@ def probe_file(filepath: Path) -> MediaInfo:
             info.video_profile = (stream.get("profile") or "").lower() or None
             info.video_pixel_format = stream.get("pix_fmt") or None
             info.video_bitrate_bps = _video_bitrate_bps(stream)
+            info.video_has_xbox_sdr_vbv_tag = has_xbox_sdr_vbv_tag(stream)
             info.video_stat_tags = tuple(
                 key for key in stream.get("tags", {}) if _MATROSKA_VIDEO_STATS.fullmatch(key)
             )
@@ -398,14 +407,16 @@ def analyze_recode_needs(info: MediaInfo) -> None:
     ):
         info.needs_video_recode = True
         info.video_recode_reason = "VP9 exceeds Xbox 4K60 support"
-    elif is_high_bit_depth_sdr(info):
-        # 10-bit SDR HEVC (BT.709) crashes the Plex Xbox client on direct-play.
-        # The Xbox HEVC HW decoder handles 10-bit fine for HDR content (BT.2020/PQ),
-        # but the Plex client app's renderer faults on the 10-bit-without-HDR combo
-        # produced by some 4K SDR releases (e.g. AOC-style hybrids).
+    elif is_high_bit_depth_sdr(info) and not (
+        info.video_codec == "hevc"
+        and info.video_profile == "main 10"
+        and info.video_bit_depth == 10
+        and info.video_has_xbox_sdr_vbv_tag
+    ):
         info.needs_video_recode = True
         info.video_recode_reason = (
-            f"{info.video_bit_depth}-bit SDR {info.video_codec} crashes Plex on Xbox"
+            f"{info.video_bit_depth}-bit SDR {info.video_codec} needs the Xbox "
+            f"{XBOX_MAX_VIDEO_KBPS / 1_000:g} Mb/s cap"
         )
 
     for track in info.audio_tracks:

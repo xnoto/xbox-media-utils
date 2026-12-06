@@ -247,18 +247,41 @@ def test_analyze_recode_needs_marks_unknown_dolby_vision_for_video_recode():
     assert info.video_recode_reason == "Dolby Vision is incompatible with Plex on Xbox"
 
 
-def test_analyze_recode_needs_marks_10bit_sdr_hevc_for_video_recode():
-    info = MediaInfo(
-        path=Path("movie.mkv"),
-        video_codec="hevc",
-        video_bit_depth=10,
-        video_hdr=False,
+@pytest.mark.parametrize(
+    ("tags", "width", "recode"),
+    [
+        ({}, 3840, True),
+        ({"xbox_sdr_vbv_kbps": "40000"}, 3840, False),
+        ({"XBOX_SDR_VBV_KBPS": "50000"}, 3840, True),
+        ({"XBOX_SDR_VBV_KBPS": "40000"}, 7680, True),
+    ],
+)
+def test_probe_10bit_sdr_hevc_skips_only_current_cap_if_otherwise_compatible(
+    monkeypatch, tags, width, recode
+):
+    payload = {
+        "streams": [
+            {
+                "codec_type": "video",
+                "codec_name": "hevc",
+                "profile": "Main 10",
+                "pix_fmt": "yuv420p10le",
+                "color_transfer": "bt709",
+                "width": width,
+                "height": 2160,
+                "tags": tags,
+            }
+        ]
+    }
+    monkeypatch.setattr("xbox_media_utils.media.ffprobe_path", lambda: "ffprobe")
+    monkeypatch.setattr(
+        "xbox_media_utils.media.run_cmd",
+        lambda cmd: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""),
     )
 
-    analyze_recode_needs(info)
+    info = probe_file(Path("movie.mkv"))
 
-    assert info.needs_video_recode is True
-    assert info.video_recode_reason == "10-bit SDR hevc crashes Plex on Xbox"
+    assert info.needs_video_recode is recode
 
 
 def test_analyze_recode_needs_leaves_10bit_hdr_hevc_alone():
