@@ -16,11 +16,13 @@ from .constants import UHD_MAX_HEIGHT, UHD_MAX_WIDTH, XBOX_MAX_VIDEO_FPS
 from .core.plex_activity import PlexStatusError, count_active_plex_playbacks
 from .media import (
     XBOX_MAX_VIDEO_KBPS,
+    XBOX_SDR_VBV_TAG,
     exceeds_uhd_resolution,
     exceeds_xbox_frame_rate,
     ffmpeg_path,
     ffprobe_path,
     fits_oriented_resolution,
+    has_xbox_sdr_vbv_tag,
     is_high_bit_depth_sdr,
     parse_frame_rate,
     run_cmd,
@@ -301,8 +303,18 @@ def build_ffmpeg_cmd(
             if info.video_bit_depth and info.video_bit_depth >= 10 and info.video_hdr:
                 cmd.extend(["-pix_fmt", "yuv420p10le"])
                 x265_params.append("profile=main10")
+            elif cap_sdr and info.video_bit_depth == 10:
+                cmd.extend(
+                    [
+                        "-pix_fmt",
+                        "yuv420p10le",
+                        "-profile:v",
+                        "main10",
+                        "-metadata:s:v:0",
+                        f"{XBOX_SDR_VBV_TAG}={XBOX_MAX_VIDEO_KBPS}",
+                    ]
+                )
             elif info.video_bit_depth and info.video_bit_depth >= 10:
-                # 10-bit SDR input is what we're recoding away from; force 8-bit Main.
                 cmd.extend(["-pix_fmt", "yuv420p"])
             if cap_hdr10:
                 color, static = _hdr10_metadata(info.path)
@@ -545,7 +557,8 @@ def validate_output(input_info: MediaInfo, output_path: Path) -> tuple[bool, str
             "-show_entries",
             (
                 "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,"
-                "pix_fmt,profile,color_transfer,level"
+                "pix_fmt,profile,color_transfer,color_primaries,level"
+                f":stream_tags={XBOX_SDR_VBV_TAG}"
             ),
             "-of",
             "json",
@@ -586,12 +599,18 @@ def validate_output(input_info: MediaInfo, output_path: Path) -> tuple[bool, str
             ):
                 return False, "Output changed or lost HDR10 color or static metadata"
 
-        if (
-            input_info.needs_video_recode
-            and is_high_bit_depth_sdr(input_info)
-            and video.get("pix_fmt") not in {"yuv420p", "yuvj420p"}
-        ):
-            return False, "Expected 8-bit 4:2:0 video after SDR conversion"
+        if input_info.needs_video_recode and is_high_bit_depth_sdr(input_info):
+            if input_info.video_bit_depth == 10:
+                if (
+                    video.get("pix_fmt") != "yuv420p10le"
+                    or video.get("profile") != "Main 10"
+                    or video.get("color_transfer") in {"smpte2084", "arib-std-b67"}
+                    or video.get("color_primaries") == "bt2020"
+                    or not has_xbox_sdr_vbv_tag(video)
+                ):
+                    return False, "Expected capped 10-bit SDR HEVC Main 10 output"
+            elif video.get("pix_fmt") not in {"yuv420p", "yuvj420p"}:
+                return False, "Expected 8-bit 4:2:0 video after SDR conversion"
 
         output_width = video.get("width")
         output_height = video.get("height")

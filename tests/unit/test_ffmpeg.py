@@ -224,7 +224,7 @@ def test_build_ffmpeg_cmd_tonemaps_dolby_vision_to_sdr_bt709():
 
 
 @pytest.mark.parametrize("video_bitrate_bps", [None, 24_000_000, 48_000_000])
-def test_build_ffmpeg_cmd_caps_10bit_sdr_hevc_while_converting_to_8bit(video_bitrate_bps):
+def test_build_ffmpeg_cmd_caps_10bit_sdr_hevc_while_retaining_10bit(video_bitrate_bps):
     info = MediaInfo(
         path=Path("movie.mkv"),
         video_codec="hevc",
@@ -239,7 +239,9 @@ def test_build_ffmpeg_cmd_caps_10bit_sdr_hevc_while_converting_to_8bit(video_bit
 
     assert "-hwaccel" not in cmd
     assert cmd[cmd.index("-c:v") + 1] == "libx265"
-    assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p"
+    assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p10le"
+    assert cmd[cmd.index("-profile:v") + 1] == "main10"
+    assert "XBOX_SDR_VBV_KBPS=40000" in cmd
     assert cmd[cmd.index("-x265-params") + 1].split(":") == [
         "vbv-maxrate=40000",
         "vbv-bufsize=40000",
@@ -317,16 +319,19 @@ def test_can_use_vaapi_returns_false_when_video_needs_dimension_filter():
 
 
 @pytest.mark.parametrize(
-    ("input_bit_depth", "output_pix_fmt", "expected"),
+    ("input_bit_depth", "output_pix_fmt", "transfer", "tags", "ok"),
     [
-        (8, "yuv420p", (True, "OK")),
-        (10, "yuv420p", (True, "OK")),
-        (10, "yuvj420p", (True, "OK")),
-        (10, "yuv420p10le", (False, "Expected 8-bit 4:2:0 video after SDR conversion")),
+        (8, "yuv420p", "bt709", {}, True),
+        (12, "yuvj420p", "bt709", {}, True),
+        (12, "yuv420p10le", "bt709", {}, False),
+        (10, "yuv420p", "bt709", {"XBOX_SDR_VBV_KBPS": "40000"}, False),
+        (10, "yuv420p10le", "bt709", {"XBOX_SDR_VBV_KBPS": "40000"}, True),
+        (10, "yuv420p10le", "smpte2084", {"XBOX_SDR_VBV_KBPS": "40000"}, False),
+        (10, "yuv420p10le", "bt709", {}, False),
     ],
 )
 def test_validate_output_checks_sdr_recode_bit_depth(
-    tmp_path, monkeypatch, input_bit_depth, output_pix_fmt, expected
+    tmp_path, monkeypatch, input_bit_depth, output_pix_fmt, transfer, tags, ok
 ):
     source = tmp_path / "movie.mkv"
     output = tmp_path / "movie.xbox.mkv"
@@ -350,6 +355,9 @@ def test_validate_output_checks_sdr_recode_bit_depth(
                 "height": 2160,
                 "avg_frame_rate": "24000/1001",
                 "pix_fmt": output_pix_fmt,
+                "profile": "Main 10" if output_pix_fmt == "yuv420p10le" else "Main",
+                "color_transfer": transfer,
+                "tags": tags,
             }
         ]
     }
@@ -366,7 +374,7 @@ def test_validate_output_checks_sdr_recode_bit_depth(
 
     monkeypatch.setattr("xbox_media_utils.ffmpeg.run_cmd", fake_run)
 
-    assert validate_output(info, output) == expected
+    assert validate_output(info, output)[0] is ok
 
 
 def test_validate_output_rejects_unrequested_resolution_loss(tmp_path, monkeypatch):

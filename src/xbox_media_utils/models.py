@@ -57,6 +57,7 @@ class MediaInfo:
     incompatible_reason: Optional[str] = None
     video_bitrate_bps: Optional[int] = None
     video_stat_tags: tuple[str, ...] = ()
+    video_has_xbox_sdr_vbv_tag: bool = False
 
     @property
     def needs_audio_recode(self) -> bool:
