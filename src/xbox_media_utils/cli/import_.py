@@ -52,12 +52,45 @@ def trigger_plex_scan(target: Path) -> bool:
     """Trigger a partial Plex scan for an imported path."""
     try:
         result = PlexScanner().scan_path(target)
-    except PlexError as e:
+    except (PlexError, TimeoutError) as e:
         print(f"  [plex_scan] {e}", file=sys.stderr)
         return False
 
     print(f"  [plex_scan] {result['message']}")
     return bool(result["success"])
+
+
+def read_poster(path: Path) -> tuple[bytes, str]:
+    if not path.is_file():
+        raise ValueError("poster must be a local regular file")
+    limit = 10 * 1024 * 1024
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("poster must be 10 MiB or smaller")
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return data, "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return data, "image/jpeg"
+    raise ValueError("poster must be a PNG or JPEG")
+
+
+def apply_plex_metadata(
+    target: Path, args: argparse.Namespace, poster: tuple[bytes, str] | None, *, wait: bool
+) -> bool:
+    try:
+        PlexScanner().update_movie_metadata(
+            target,
+            title=args.title,
+            summary=args.summary,
+            poster=poster,
+            wait_for_index=wait,
+        )
+    except (PlexError, TimeoutError) as error:
+        print(f"  [plex_metadata] {error}", file=sys.stderr)
+        return False
+    print(f"  [plex_metadata] Updated: {target}")
+    return True
 
 
 def import_file(
@@ -370,12 +403,46 @@ def main():
         action="store_true",
         help="Do not trigger a Plex scan after a successful import",
     )
+    parser.add_argument("--title", help="Custom Plex title (single video only)")
+    parser.add_argument("--summary", help="Custom Plex summary (single video only)")
+    parser.add_argument("--poster", type=Path, help="Local JPEG or PNG poster (up to 10 MiB)")
+    parser.add_argument(
+        "--metadata-only",
+        action="store_true",
+        help="Update metadata on an already imported video without copying or scanning",
+    )
     add_dry_run_argument(parser)
     add_no_hardware_argument(parser)
 
     args = parser.parse_args()
 
     validate_path_exists(args.source)
+    custom_metadata = any(value is not None for value in (args.title, args.summary, args.poster))
+    if args.metadata_only and not custom_metadata:
+        parser.error("--metadata-only requires --title, --summary, or --poster")
+    poster = None
+    if custom_metadata:
+        if (
+            not args.source.is_file()
+            or args.source.suffix.lower() not in MEDIA_EXTENSIONS
+            or args.source.name.endswith(".HDR10.mkv")
+        ):
+            parser.error("custom metadata requires one standalone video file")
+        if args.no_plex_scan and not args.metadata_only:
+            parser.error("custom metadata requires a Plex scan unless using --metadata-only")
+        if args.title is not None and not args.title.strip():
+            parser.error("--title cannot be blank")
+        if args.poster is not None:
+            try:
+                poster = read_poster(args.poster)
+            except (OSError, ValueError) as error:
+                parser.error(f"invalid --poster: {error}")
+
+    if args.metadata_only:
+        if args.dry_run:
+            print(f"Would update Plex metadata for: {args.source}")
+            sys.exit(0)
+        sys.exit(0 if apply_plex_metadata(args.source, args, poster, wait=False) else 1)
 
     use_hardware = not args.no_hardware
 
@@ -461,6 +528,7 @@ def main():
 
     success = failed = 0
     scan_target: Path | None = None
+    metadata_target: Path | None = None
 
     for idx, filepath in enumerate(files):
         if filepath.name.endswith(".HDR10.mkv"):
@@ -513,6 +581,8 @@ def main():
             print(f"    -> {result['action']}: {result['destination']}")
             success += 1
             scan_target = dest_base
+            if custom_metadata:
+                metadata_target = Path(result["destination"])
         elif result["status"] == "would_import":
             print(f"    -> Would {result['action']}: {result['destination']}")
             if result.get("dovi_action"):
@@ -557,7 +627,19 @@ def main():
         print(f"Triggering Plex scan for: {scan_target}")
         scan_ok = trigger_plex_scan(scan_target)
 
-    sys.exit(0 if failed == 0 and scan_ok else 1)
+    metadata_ok = True
+    if metadata_target is not None:
+        metadata_ok = scan_ok and apply_plex_metadata(metadata_target, args, poster, wait=True)
+        if not metadata_ok:
+            print(
+                f"Media remains imported at {metadata_target}. Retry with --metadata-only "
+                "and the same metadata options after Plex indexes the file.",
+                file=sys.stderr,
+            )
+    elif custom_metadata and args.dry_run and success:
+        print("Would apply the supplied metadata after Plex indexes the imported file.")
+
+    sys.exit(0 if failed == 0 and scan_ok and metadata_ok else 1)
 
 
 if __name__ == "__main__":

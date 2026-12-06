@@ -356,3 +356,100 @@ def test_main_skips_scan_when_import_not_eligible(
         import_cli.main()
 
     assert exc_info.value.code == expected_exit
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_metadata_only_does_not_scan_or_import(tmp_path: Path, monkeypatch, dry_run):
+    target = tmp_path / "remake.mp4"
+    target.touch()
+    argv = ["xbox-import", str(target), "--metadata-only", "--title", "Remake"]
+    if dry_run:
+        argv.append("--dry-run")
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(
+        import_cli, "import_file", lambda *args, **kwargs: pytest.fail("unexpected import")
+    )
+    monkeypatch.setattr(
+        import_cli, "trigger_plex_scan", lambda path: pytest.fail("unexpected scan")
+    )
+    calls = []
+
+    class Scanner:
+        def update_movie_metadata(self, target, **kwargs):
+            calls.append((target, kwargs))
+
+    monkeypatch.setattr(import_cli, "PlexScanner", Scanner)
+
+    with pytest.raises(SystemExit) as exc_info:
+        import_cli.main()
+
+    assert exc_info.value.code == 0
+    expected = {"title": "Remake", "summary": None, "poster": None, "wait_for_index": False}
+    assert calls == ([] if dry_run else [(target, expected)])
+
+
+@pytest.mark.parametrize(
+    ("scan_ok", "edit_ok", "expected_exit"),
+    [(True, True, 0), (True, False, 1), (False, True, 1)],
+)
+def test_import_applies_metadata_only_after_scan(
+    tmp_path: Path, monkeypatch, capsys, scan_ok, edit_ok, expected_exit
+):
+    source = tmp_path / "remake.mp4"
+    source.touch()
+    plex_root = tmp_path / "plex"
+    library = plex_root / "other"
+    library.mkdir(parents=True)
+    destination = library / source.stem / "remake.mkv"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "xbox-import",
+            str(source),
+            "--plex",
+            str(plex_root),
+            "--library",
+            "other",
+            "--title",
+            "Remake",
+        ],
+    )
+    monkeypatch.setattr(import_cli, "probe_file", lambda path: MediaInfo(path=path))
+    monkeypatch.setattr(import_cli, "write_log_entry", lambda *args, **kwargs: None)
+    stages = []
+
+    def import_file(info, dest_dir, *args, **kwargs):
+        assert info.path == source
+        assert dest_dir == destination.parent
+        dest_dir.mkdir()
+        destination.touch()
+        stages.append("import")
+        return {"status": "success", "action": "transcode", "destination": str(destination)}
+
+    def scan(path):
+        assert path == destination.parent
+        stages.append("scan")
+        return scan_ok
+
+    class Scanner:
+        def update_movie_metadata(self, path, **kwargs):
+            assert path == destination
+            assert kwargs["title"] == "Remake"
+            assert kwargs["wait_for_index"]
+            stages.append("metadata")
+            if not edit_ok:
+                raise PlexError("update unavailable")
+
+    monkeypatch.setattr(import_cli, "import_file", import_file)
+    monkeypatch.setattr(import_cli, "trigger_plex_scan", scan)
+    monkeypatch.setattr(import_cli, "PlexScanner", Scanner)
+
+    with pytest.raises(SystemExit) as exc_info:
+        import_cli.main()
+
+    assert exc_info.value.code == expected_exit
+    assert stages == (["import", "scan", "metadata"] if scan_ok else ["import", "scan"])
+    assert destination.is_file()
+    if expected_exit:
+        assert "--metadata-only" in capsys.readouterr().err
