@@ -245,7 +245,9 @@ class PlexScanner:
         wait_for_index: bool = False,
     ) -> None:
         section = self._resolve_section_for_path(target, require_unique=True)
-        if not section or section.get("type") != "movie":
+        if not section:
+            raise PlexError(f"No Plex library section contains the file: {target}")
+        if section.get("type") != "movie":
             raise PlexError("Metadata edits require a movie or Other Videos section")
         section_key = str(section.get("key", ""))
         if not section_key.isascii() or not section_key.isdigit():

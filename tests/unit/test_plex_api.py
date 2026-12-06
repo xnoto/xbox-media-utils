@@ -437,3 +437,20 @@ def test_metadata_refuses_missing_or_ambiguous_path(tmp_path: Path, monkeypatch,
 
     with pytest.raises(PlexError, match="indexed the exact file|Multiple Plex items"):
         scanner.update_movie_metadata(target, title="Remake")
+
+
+def test_metadata_waits_for_index_before_writing(tmp_path: Path, monkeypatch):
+    target = tmp_path / "remake.mp4"
+    scanner = PlexScanner(token="test_token")
+    scanner._sections = [{"key": "7", "type": "movie", "Location": [{"path": str(tmp_path)}]}]
+    keys = iter([None, "42"])
+    waits = []
+    writes = []
+    monkeypatch.setattr(scanner, "_find_movie_by_path", lambda *args: next(keys))
+    monkeypatch.setattr("xbox_media_utils.api.plex.time.sleep", waits.append)
+    monkeypatch.setattr(scanner, "_write_metadata", lambda path, method: writes.append(method))
+
+    scanner.update_movie_metadata(target, summary="Full game", wait_for_index=True)
+
+    assert waits == [2]
+    assert writes == ["PUT"]

@@ -52,7 +52,7 @@ def trigger_plex_scan(target: Path) -> bool:
     """Trigger a partial Plex scan for an imported path."""
     try:
         result = PlexScanner().scan_path(target)
-    except PlexError as e:
+    except (PlexError, TimeoutError) as e:
         print(f"  [plex_scan] {e}", file=sys.stderr)
         return False
 
