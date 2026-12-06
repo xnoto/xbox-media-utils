@@ -22,7 +22,7 @@ from .constants import (
 )
 from .models import AudioTrack, MediaInfo, SubtitleTrack
 
-XBOX_HDR10_MAX_VIDEO_KBPS = 40_000
+XBOX_MAX_VIDEO_KBPS = 40_000
 _MATROSKA_VIDEO_STATS = re.compile(
     r"(?:BPS|DURATION|NUMBER_OF_FRAMES|NUMBER_OF_BYTES|_STATISTICS_[A-Z_]+)(?:-[A-Z]{3})?",
     re.IGNORECASE,
@@ -153,6 +153,10 @@ def detect_dovi_profile(filepath: Path) -> Optional[int]:
     return None
 
 
+def is_high_bit_depth_sdr(info: MediaInfo) -> bool:
+    return (info.video_bit_depth or 0) >= 10 and not info.video_hdr
+
+
 def uses_xbox_hdr10_cap(info: MediaInfo) -> bool:
     """Match above-1080p HDR10 HEVC Main 10 with video above the cap."""
     return (
@@ -162,7 +166,7 @@ def uses_xbox_hdr10_cap(info: MediaInfo) -> bool:
         and info.video_hdr_type == "hdr10"
         and info.dovi_profile is None
         and info.video_bitrate_bps is not None
-        and info.video_bitrate_bps > XBOX_HDR10_MAX_VIDEO_KBPS * 1_000
+        and info.video_bitrate_bps > XBOX_MAX_VIDEO_KBPS * 1_000
         and not fits_oriented_resolution(
             info.video_width, info.video_height, H264_MAX_WIDTH, H264_MAX_HEIGHT
         )
@@ -383,7 +387,7 @@ def analyze_recode_needs(info: MediaInfo) -> None:
         info.video_recode_reason = "HEVC exceeds Xbox Main/Main10 4K60 support"
     elif uses_xbox_hdr10_cap(info):
         info.needs_video_recode = True
-        info.video_recode_reason = f"UHD HDR10 HEVC video exceeds the Xbox {XBOX_HDR10_MAX_VIDEO_KBPS / 1_000:g} Mb/s target"
+        info.video_recode_reason = f"UHD HDR10 HEVC video exceeds the Xbox {XBOX_MAX_VIDEO_KBPS / 1_000:g} Mb/s target"
     elif info.video_codec == "vp9" and (
         exceeds_uhd_resolution(info)
         or exceeds_xbox_frame_rate(info)
@@ -392,7 +396,7 @@ def analyze_recode_needs(info: MediaInfo) -> None:
     ):
         info.needs_video_recode = True
         info.video_recode_reason = "VP9 exceeds Xbox 4K60 support"
-    elif info.video_bit_depth and info.video_bit_depth >= 10 and not info.video_hdr:
+    elif is_high_bit_depth_sdr(info):
         # 10-bit SDR HEVC (BT.709) crashes the Plex Xbox client on direct-play.
         # The Xbox HEVC HW decoder handles 10-bit fine for HDR content (BT.2020/PQ),
         # but the Plex client app's renderer faults on the 10-bit-without-HDR combo
