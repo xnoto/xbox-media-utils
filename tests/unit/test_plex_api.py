@@ -444,7 +444,7 @@ def test_metadata_waits_for_index_before_writing(tmp_path: Path, monkeypatch):
     scanner = PlexScanner(token="test_token")
     scanner._sections = [{"key": "7", "type": "movie", "Location": [{"path": str(tmp_path)}]}]
     keys = iter([None, "42"])
-    waits = []
+    waits: list[float] = []
     writes = []
     monkeypatch.setattr(scanner, "_find_movie_by_path", lambda *args: next(keys))
     monkeypatch.setattr("xbox_media_utils.api.plex.time.sleep", waits.append)

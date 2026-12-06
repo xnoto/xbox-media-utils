@@ -10,7 +10,16 @@ from pathlib import Path
 from typing import Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import (
+    HTTPDefaultErrorHandler,
+    HTTPErrorProcessor,
+    HTTPHandler,
+    HTTPSHandler,
+    OpenerDirector,
+    ProxyHandler,
+    Request,
+    urlopen,
+)
 
 from xbox_media_utils.core.config import DEFAULT_PLEX_URL, DEFAULT_PREFS_PATH
 
@@ -33,9 +42,18 @@ class PlexConnectionError(PlexError):
     pass
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+def _metadata_opener() -> OpenerDirector:
+    # Never redirect a token-bearing metadata write to an unverified URL.
+    opener = OpenerDirector()
+    for handler in (
+        ProxyHandler(),
+        HTTPHandler(),
+        HTTPSHandler(),
+        HTTPDefaultErrorHandler(),
+        HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    return opener
 
 
 class PlexScanner:
@@ -156,7 +174,7 @@ class PlexScanner:
         target_str = str(target.resolve())
         best_match = None
         best_len = 0
-        best_keys = set()
+        best_keys: set[str] = set()
 
         for section in self._get_sections():
             for loc in section.get("Location", []):
@@ -228,7 +246,7 @@ class PlexScanner:
             headers["Content-Type"] = content_type
         request = Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
         try:
-            with build_opener(_NoRedirect()).open(request, timeout=10):
+            with _metadata_opener().open(request, timeout=10):
                 pass
         except HTTPError as error:
             raise PlexError(f"Plex {method} metadata failed with HTTP {error.code}") from error
