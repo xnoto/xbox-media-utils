@@ -97,7 +97,23 @@ xbox-import Movie/ --dry-run
 
 # Import without triggering a Plex scan
 xbox-import Movie/ --no-plex-scan
+
+# Import one video with custom Plex metadata
+xbox-import "walkthrough.mp4" --library other --title "Custom title" \
+  --summary "A full playthrough with no commentary" --poster "cover.jpg"
+
+# Retry only the metadata using the existing Plex file path
+xbox-import "/mnt/media/plex/other/walkthrough/walkthrough.mp4" \
+  --metadata-only --title "Custom title" --poster "cover.jpg"
 ```
+
+Custom metadata works with a single video in a Plex Movies or Other Videos
+section. The importer scans first, then looks up the Plex item by exact file
+path. It locks only the title and summary fields you supply and uploads artwork
+from a local JPEG or PNG (up to 10 MiB). If Plex has not indexed the file yet or
+the metadata update fails, the imported video remains in place. Once the item
+is visible, use `--metadata-only` on the **imported** file to retry without
+copying, transcoding, or scanning. A dry run makes no Plex requests.
 
 **What it does:**
 

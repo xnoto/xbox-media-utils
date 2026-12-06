@@ -356,3 +356,35 @@ def test_main_skips_scan_when_import_not_eligible(
         import_cli.main()
 
     assert exc_info.value.code == expected_exit
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_metadata_only_does_not_scan_or_import(tmp_path: Path, monkeypatch, dry_run):
+    target = tmp_path / "remake.mp4"
+    target.touch()
+    argv = ["xbox-import", str(target), "--metadata-only", "--title", "Remake"]
+    if dry_run:
+        argv.append("--dry-run")
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(
+        import_cli, "import_file", lambda *args, **kwargs: pytest.fail("unexpected import")
+    )
+    monkeypatch.setattr(
+        import_cli, "trigger_plex_scan", lambda path: pytest.fail("unexpected scan")
+    )
+    calls = []
+
+    class Scanner:
+        def update_movie_metadata(self, target, **kwargs):
+            calls.append((target, kwargs))
+
+    monkeypatch.setattr(import_cli, "PlexScanner", Scanner)
+
+    with pytest.raises(SystemExit) as exc_info:
+        import_cli.main()
+
+    assert exc_info.value.code == 0
+    assert calls == (
+        []
+        if dry_run
+        else [(target, {"title": "Remake", "summary": None, "poster": None, "wait_for_index": False})]
+    )

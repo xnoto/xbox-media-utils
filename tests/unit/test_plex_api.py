@@ -360,3 +360,75 @@ class TestApiGet:
             scanner._api_get("/test")
 
         assert "unreachable" in str(exc_info.value)
+
+def test_update_movie_metadata_matches_exact_path_and_writes_only_requested_fields(
+    tmp_path: Path, monkeypatch
+):
+    target = tmp_path / "remake.mp4"
+    scanner = PlexScanner(token="test_token")
+    scanner._sections = [{"key": "7", "type": "movie", "Location": [{"path": str(tmp_path)}]}]
+    lookups = []
+    writes = []
+
+    def get(path):
+        lookups.append(path)
+        return {
+            "MediaContainer": {
+                "totalSize": 2,
+                "Metadata": [
+                    {
+                        "ratingKey": "91",
+                        "type": "movie",
+                        "Media": [{"Part": [{"file": str(tmp_path / "other" / target.name)}]}],
+                    },
+                    {
+                        "ratingKey": "42",
+                        "type": "movie",
+                        "Media": [{"Part": [{"file": str(target.resolve())}]}],
+                    },
+                ],
+            }
+        }
+
+    def write(path, method, **kwargs):
+        writes.append((path, method, kwargs))
+
+    monkeypatch.setattr(scanner, "_api_get", get)
+    monkeypatch.setattr(scanner, "_write_metadata", write)
+
+    scanner.update_movie_metadata(target, title="Zelda & Link", poster=(b"image", "image/png"))
+
+    assert lookups == [
+        "/library/sections/7/all?type=1&includeMedia=1&"
+        "X-Plex-Container-Start=0&X-Plex-Container-Size=100"
+    ]
+    assert writes == [
+        ("/library/sections/7/all?type=1&id=42&title.value=Zelda+%26+Link&title.locked=1", "PUT", {}),
+        ("/library/metadata/42/posters", "POST", {"data": b"image", "content_type": "image/png"}),
+    ]
+
+
+@pytest.mark.parametrize("keys", [[], ["1", "2"]])
+def test_metadata_refuses_missing_or_ambiguous_path(tmp_path: Path, monkeypatch, keys):
+    target = tmp_path / "remake.mp4"
+    scanner = PlexScanner(token="test_token")
+    scanner._sections = [{"key": "7", "type": "movie", "Location": [{"path": str(tmp_path)}]}]
+    metadata = [
+        {
+            "ratingKey": key,
+            "type": "movie",
+            "Media": [{"Part": [{"file": str(target.resolve())}]}],
+        }
+        for key in keys
+    ]
+    monkeypatch.setattr(
+        scanner,
+        "_api_get",
+        lambda path: {"MediaContainer": {"Metadata": metadata, "totalSize": len(keys)}},
+    )
+    monkeypatch.setattr(
+        scanner, "_write_metadata", lambda *args, **kwargs: pytest.fail("unexpected metadata write")
+    )
+
+    with pytest.raises(PlexError, match="indexed the exact file|Multiple Plex items"):
+        scanner.update_movie_metadata(target, title="Remake")
